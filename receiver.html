@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kartell tv</title>
+<!--
+  Chromecast receiver for the Kartell presentation.
+  This page holds no content: the laptop sends the presentation and its media
+  over the private Cast connection when a session starts. Nothing is stored here.
+-->
+<style>
+html,body{margin:0;height:100%;background:#0c0d0d;overflow:hidden}
+#f{position:fixed;inset:0;width:100%;height:100%;border:0;background:#0c0d0d}
+#w{position:fixed;inset:0;display:grid;place-content:center;color:#f4f1ea;font:800 54px/1.1 system-ui,-apple-system,sans-serif;text-align:center;letter-spacing:.02em}
+#w small{display:block;font:500 22px system-ui,-apple-system,sans-serif;color:#9aa09c;margin-top:16px;letter-spacing:0}
+#p{width:420px;height:6px;background:#2a2d2c;border-radius:3px;margin:26px auto 0;overflow:hidden}
+#p i{display:block;height:100%;width:0;background:#f2c14e;transition:width .25s}
+</style>
+<script>
+var DBG=/[?&]debug=1/.test(location.search);
+if(!DBG)document.write('<script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"><\/script>');
+</script>
+</head>
+<body>
+<div id="w"><div>KARTELL<small id="s">Wacht op de laptop…</small><div id="p"><i id="pi"></i></div></div></div>
+<script>
+(function(){
+var NS='urn:x-cast:be.kartell.deck';
+var TYPES={mp3:'audio/mpeg',jpg:'image/jpeg',mp4:'video/mp4'};
+window.KASSETS={};
+var parts={},deck={},frame=null,ctx=null;
+var w=document.getElementById('w'),st=document.getElementById('s'),pi=document.getElementById('pi');
+
+function out(m){
+  if(DBG){parent.postMessage({fromRcv:m},'*');return}
+  try{ctx.sendCustomMessage(NS,undefined,m)}catch(e){}
+}
+function fwd(m){if(frame&&frame.contentWindow)frame.contentWindow.postMessage(m,'*')}
+function bytes(d){var s=atob(d),u=new Uint8Array(s.length);for(var i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return u}
+function count(o){var c=0;for(var k in o)if(o[k])c++;return c}
+function status(t,pct){st.textContent=t;if(pct!=null)pi.style.width=pct+'%'}
+
+function boot(html){
+  if(frame)frame.remove();
+  frame=document.createElement('iframe');frame.id='f';frame.allow='autoplay; fullscreen';
+  frame.onload=function(){setTimeout(function(){w.style.display='none'},400)};
+  frame.srcdoc=html;document.body.appendChild(frame);
+}
+
+function onMsg(m){
+  if(!m||typeof m!=='object')return;
+  if(m.k==='hi'){out({k:'need',have:Object.keys(window.KASSETS),booted:!!frame});if(!frame)status('Verbonden. De presentatie wordt geladen…',2);return}
+  if(m.k==='asset'){
+    var p=parts[m.name]||(parts[m.name]={});p[m.i]=bytes(m.d);
+    var c=count(p);
+    if(!frame)status('De presentatie wordt geladen…',Math.min(60,2+Math.round(c/m.n*10)));
+    if(c===m.n){
+      var arr=[];for(var i=0;i<m.n;i++)arr.push(p[i]);
+      var url=URL.createObjectURL(new Blob(arr,{type:TYPES[m.name.split('.').pop()]||''}));
+      delete parts[m.name];window.KASSETS[m.name]=url;fwd({k:'asset',name:m.name,url:url});
+    }
+    return}
+  if(m.k==='deck'){
+    deck[m.i]=m.d;status('De presentatie wordt geladen…',60+Math.round(count(deck)/m.n*40));
+    if(count(deck)===m.n){var h='';for(var j=0;j<m.n;j++)h+=deck[j];deck={};boot(h)}
+    return}
+  fwd(m);
+}
+
+addEventListener('message',function(e){
+  if(frame&&e.source===frame.contentWindow){out(e.data);return}
+  if(DBG&&e.source===parent&&e.data&&e.data.toRcv)onMsg(e.data.toRcv);
+});
+
+if(!DBG&&window.cast&&cast.framework){
+  ctx=cast.framework.CastReceiverContext.getInstance();
+  ctx.addCustomMessageListener(NS,function(e){var d=e.data;if(typeof d==='string'){try{d=JSON.parse(d)}catch(x){return}}onMsg(d)});
+  var o=new cast.framework.CastReceiverOptions();
+  o.disableIdleTimeout=true;o.skipPlayersLoad=true;
+  o.customNamespaces={};o.customNamespaces[NS]=cast.framework.system.MessageType.JSON;
+  ctx.start(o);
+}else if(!DBG){status('Deze pagina is bedoeld voor de Chromecast.')}
+})();
+</script>
+</body>
+</html>
